@@ -3,12 +3,14 @@ import { shellFor, shellScript, SHELL_COOKIE } from "@/lib/desktop-app";
 import { shellPath } from "@/components/app/mac-shell";
 
 const APP = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15 BoredroomDesktop/0.2.0";
+const WINDOWS_APP = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 Edg/142.0.0.0 BoredroomDesktop/0.5.0";
 const SAFARI = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
 describe("the Mac app shell", () => {
   it("is the app's window only, from the user agent", () => {
     expect(shellFor(APP, null, false)).toBe("mac");
     expect(shellFor(SAFARI, null, false)).toBe("web");
+    expect(shellFor(WINDOWS_APP, null, false), "Boredroom for Windows has its own title bar: no Mac shell").toBe("web");
     expect(shellFor(null, null, false)).toBe("web");
   });
   it("can be forced by the cookie in development only", () => {
@@ -32,6 +34,7 @@ describe("the Mac app shell", () => {
   it("marks <html> before first paint", () => {
     expect(run(shellScript(false), APP).dataset).toEqual({ shell: "mac" });
     expect(run(shellScript(false), SAFARI).dataset).toEqual({});
+    expect(run(shellScript(false), WINDOWS_APP).dataset).toEqual({});
     const forced = run(shellScript(true), SAFARI, "?shell=mac");
     expect(forced.dataset).toEqual({ shell: "mac", shellSim: "" });
     expect(forced.cookie).toContain(`${SHELL_COOKIE}=mac`);

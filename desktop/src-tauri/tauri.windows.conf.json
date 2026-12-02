@@ -1,0 +1,22 @@
+{
+  "bundle": {
+    "targets": ["nsis"],
+    "shortDescription": "Boredroom for Windows: your dashboard in its own window, and Brenda at the top of your screen.",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["boredroom"]
+      }
+    }
+  }
+}

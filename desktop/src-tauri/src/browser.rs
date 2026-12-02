@@ -20,7 +20,10 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(not(unix))]
+use no_socket::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -66,6 +69,59 @@ pub fn write_frame(w: &mut impl Write, bytes: &[u8]) -> std::io::Result<()> {
     w.write_all(&(bytes.len() as u32).to_le_bytes())?;
     w.write_all(bytes)?;
     w.flush()
+}
+
+/// Boredroom for Windows, Stage 1 (windows-stage1-plan.md): Brenda in Chrome is Stage 2 there. So that the rest of the
+/// app builds unchanged, the socket's two types exist on Windows as stand-ins that never listen and never connect: the
+/// hub stays empty, and the notch hears "not connected".
+#[cfg(not(unix))]
+mod no_socket {
+    use std::io::{Error, ErrorKind, Read, Result, Write};
+    use std::path::Path;
+    use std::time::Duration;
+
+    fn none<T>() -> Result<T> {
+        Err(Error::new(ErrorKind::Unsupported, "Brenda in Chrome is not on Windows yet"))
+    }
+
+    pub struct UnixStream(());
+    impl UnixStream {
+        pub fn connect(_: impl AsRef<Path>) -> Result<Self> {
+            none()
+        }
+        pub fn try_clone(&self) -> Result<Self> {
+            none()
+        }
+        pub fn shutdown(&self, _: std::net::Shutdown) -> Result<()> {
+            Ok(())
+        }
+        pub fn set_read_timeout(&self, _: Option<Duration>) -> Result<()> {
+            Ok(())
+        }
+    }
+    impl Read for UnixStream {
+        fn read(&mut self, _: &mut [u8]) -> Result<usize> {
+            none()
+        }
+    }
+    impl Write for UnixStream {
+        fn write(&mut self, _: &[u8]) -> Result<usize> {
+            none()
+        }
+        fn flush(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    pub struct UnixListener(());
+    impl UnixListener {
+        pub fn bind(_: impl AsRef<Path>) -> Result<Self> {
+            none()
+        }
+        pub fn incoming(&self) -> std::iter::Empty<Result<UnixStream>> {
+            std::iter::empty()
+        }
+    }
 }
 
 // ---- where things live -------------------------------------------------------------------------------------------------
@@ -326,6 +382,7 @@ pub fn listen(hub: Hub) {
         eprintln!("[browser] SOCKET_FAILED");
         return;
     };
+    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
@@ -372,6 +429,9 @@ pub(crate) async fn browser_connect(app: tauri::AppHandle) -> Result<Value, crat
     use tauri::Manager;
     if !crate::act::real_press(&app) {
         return Err(crate::ApiError { status: 0, message: "Press the button to connect Chrome.".into(), code: Some("ACT_NOT_A_PRESS".into()) });
+    }
+    if !cfg!(unix) {
+        return Err(crate::ApiError { status: 0, message: "Connecting Chrome isn't in Boredroom for Windows yet.".into(), code: Some("BROWSER_SETUP".into()) });
     }
     install_host().map_err(|m| crate::ApiError { status: 0, message: m, code: Some("BROWSER_SETUP".into()) })?;
     if let Ok(dir) = app.path().resource_dir() {

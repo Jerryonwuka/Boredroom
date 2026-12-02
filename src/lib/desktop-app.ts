@@ -9,6 +9,19 @@ import { safeNextPath } from "@/components/auth/next-path";
 
 export const DESKTOP_UA_TOKEN = "BoredroomDesktop/";
 
+/**
+ * Boredroom for Windows' window (owner decision, 2 December 2026: Stage 1) sends the same token, from Edge's web view
+ * with an ordinary Windows title bar. The token still means "the desktop app" (its sign-in goes through /desktop/app),
+ * but the Mac app shell is only for a Mac: its floating sidebar leaves room for the traffic lights and its page is
+ * see-through over the Mac window's vibrancy. So the shell also needs the Mac's own word in the user agent.
+ */
+const MAC_UA_WORD = "Macintosh";
+
+/** Whether a user agent is Boredroom for Mac's window (the desktop app, on a Mac). */
+export function isMacAppUserAgent(ua: string | null | undefined): boolean {
+  return isDesktopAppUserAgent(ua) && typeof ua === "string" && ua.includes(MAC_UA_WORD);
+}
+
 /** Whether a user agent is Boredroom for Mac's window. */
 export function isDesktopAppUserAgent(ua: string | null | undefined): boolean {
   return typeof ua === "string" && ua.includes(DESKTOP_UA_TOKEN);
@@ -36,7 +49,7 @@ export type Shell = "mac" | "web";
 /** The shell for a request: the user agent, or in development the `boredroom-shell` cookie when it is set. Pure (tested). */
 export function shellFor(userAgent: string | null | undefined, devCookie: string | null | undefined, development: boolean): Shell {
   if (development && (devCookie === "mac" || devCookie === "web")) return devCookie;
-  return isDesktopAppUserAgent(userAgent) ? "mac" : "web";
+  return isMacAppUserAgent(userAgent) ? "mac" : "web";
 }
 
 /**
@@ -44,7 +57,7 @@ export function shellFor(userAgent: string | null | undefined, devCookie: string
  * development half reads `?shell=` and the cookie; a production build never contains it.
  */
 export function shellScript(development: boolean): string {
-  const ua = `var s=navigator.userAgent.indexOf(${JSON.stringify(DESKTOP_UA_TOKEN)})>=0?"mac":"web",sim=0;`;
+  const ua = `var u=navigator.userAgent,s=u.indexOf(${JSON.stringify(DESKTOP_UA_TOKEN)})>=0&&u.indexOf(${JSON.stringify(MAC_UA_WORD)})>=0?"mac":"web",sim=0;`;
   const dev = development
     ? `var q=/[?&]shell=(mac|web)(?:&|$)/.exec(location.search),c=/(?:^|; )${SHELL_COOKIE}=(mac|web)/.exec(document.cookie);` +
       `if(q){document.cookie="${SHELL_COOKIE}="+q[1]+"; path=/; max-age=31536000; samesite=lax";}var f=q?q[1]:c?c[1]:"";if(f){sim=f==="mac"&&s!=="mac"?1:0;s=f;}`

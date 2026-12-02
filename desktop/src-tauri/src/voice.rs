@@ -57,7 +57,7 @@ const WHISPER_RATE: u32 = 16_000;
 #[cfg(target_os = "macos")]
 pub const SHORTCUT_LABEL: &str = "⌥ Space";
 #[cfg(not(target_os = "macos"))]
-pub const SHORTCUT_LABEL: &str = "Alt + Space";
+pub const SHORTCUT_LABEL: &str = "Ctrl + Alt + Space";
 
 /// What a recording is for.
 #[derive(Clone, Debug, PartialEq, Eq)]

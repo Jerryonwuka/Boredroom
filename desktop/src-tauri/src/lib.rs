@@ -310,7 +310,8 @@ fn public(config: &Config) -> PublicConfig {
 /// Rust's own HTTP calls (the window has its own, Safari-like user agent: dashboard.rs).
 fn user_agent() -> String {
     let os = if std::env::consts::OS == "macos" { "macOS" } else { std::env::consts::OS };
-    format!("Boredroom for Mac/{} ({os})", env!("CARGO_PKG_VERSION"))
+    let product = if cfg!(windows) { "Boredroom for Windows" } else { "Boredroom for Mac" };
+    format!("{product}/{} ({os})", env!("CARGO_PKG_VERSION"))
 }
 
 /// The screen opt-ins are the signed-in person's (and this Boredroom's): signing out or changing Boredroom clears them.
@@ -836,7 +837,12 @@ fn open_setup(app: &AppHandle, focus: Option<&str>) {
 
 /// Hold to talk: Option+Space on a Mac, Alt+Space elsewhere.
 fn talk_shortcut() -> Shortcut {
-    Shortcut::new(Some(Modifiers::ALT), Code::Space)
+    // Windows keeps Alt+Space for every window's own menu, so the talk keys are Ctrl+Alt+Space there (voice.rs's label).
+    if cfg!(windows) {
+        Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::Space)
+    } else {
+        Shortcut::new(Some(Modifiers::ALT), Code::Space)
+    }
 }
 
 fn tray_menu_event(app: &AppHandle, id: &str, toggle_item: &MenuItem<tauri::Wry>) {
@@ -990,8 +996,38 @@ fn launched_as_login_item() -> bool {
 /// `boredroom://` links that arrived before setup finished (a cold start from a link).
 static EARLY_LINKS: Mutex<Vec<tauri::Url>> = Mutex::new(Vec::new());
 
+/// The `boredroom://` links among a launch's arguments (Windows hands a link to the app as an argument; a Mac never does).
+pub fn links_in(args: &[String]) -> Vec<tauri::Url> {
+    args.iter().skip(1).filter(|a| a.starts_with("boredroom://")).filter_map(|a| tauri::Url::parse(a).ok()).collect()
+}
+
+/// Boredroom was started again while it runs (Windows; single-instance ended the second copy and handed over its
+/// arguments): a `boredroom://` link is the browser handing the sign-in back, and a plain start (the Start menu, the
+/// desktop shortcut) opens the window, as the Dock icon does on a Mac.
+#[cfg(windows)]
+fn started_again(app: &AppHandle, args: Vec<String>) {
+    let links = links_in(&args);
+    if links.is_empty() {
+        dashboard::open(app, None);
+    }
+    for u in links {
+        webauth::scheme_action(app, &u);
+    }
+}
+
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Boredroom for Windows (windows-stage1-plan.md): single-instance must be the first plugin.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| started_again(app, args))).plugin(tauri_plugin_deep_link::init());
+    // A web view whose process died (macOS only: WebKit's own event).
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(|webview| dashboard::on_web_content_terminated(webview.app_handle(), webview.label()));
+    // Boredroom's Mac menus (owner request, 24 October 2026; appmenu.rs). Only on a Mac: on Windows an app menu becomes
+    // a menu bar inside every window, Brenda's own included.
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(appmenu::build);
+    builder
         // The opener plugin's link script is off for the whole app (owner request, 24 October 2026): it turned every
         // `target="_blank"` click into an IPC call, which the Boredroom window may not make, so links went dead. The
         // window's links are decided in policy.rs; the notch never had the opener's permission.
@@ -1018,10 +1054,7 @@ pub fn run() {
                 })
                 .build(),
         )
-        // Boredroom's Mac menus (owner request, 24 October 2026; appmenu.rs).
-        .menu(appmenu::build)
         .on_menu_event(appmenu::on_event)
-        .on_web_content_process_terminate(|webview| dashboard::on_web_content_terminated(webview.app_handle(), webview.label()))
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory); // no Dock icon until the Boredroom window opens: Brenda lives in the notch and the menu bar
@@ -1119,7 +1152,13 @@ pub fn run() {
             let signout = MenuItem::with_id(app, "signout", "Sign out of Boredroom", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Boredroom", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&open, &toggle, &voice_item, &screen_help, &sound_item, &visible_item, &timer_item, &sep, &signout, &quit])?;
+            // Boredroom for Windows, Stage 1 (windows-stage1-plan.md): seeing the screen, doing things and file work are
+            // Stage 2 there, so their submenu is left out of the tray's menu instead of shown greyed.
+            let menu = if cfg!(target_os = "macos") {
+                Menu::with_items(app, &[&open, &toggle, &voice_item, &screen_help, &sound_item, &visible_item, &timer_item, &sep, &signout, &quit])?
+            } else {
+                Menu::with_items(app, &[&open, &toggle, &voice_item, &sound_item, &visible_item, &timer_item, &sep, &signout, &quit])?
+            };
             // "Restart to update" joins the top of the menu only once an update is downloaded (updater.rs).
             app.manage(updater::UpdateMenu {
                 menu: menu.clone(),
@@ -1153,6 +1192,16 @@ pub fn run() {
             let login = restart.is_none() && first_done && linked && launched_as_login_item();
             if launch_opens_window(restart, first_done, linked, login) {
                 dashboard::open(&handle, None);
+            }
+            // Windows: a cold start from the browser's hand-back carries the link as an argument, and the link is
+            // registered for this copy of the app again (the installer does it too; this covers a moved or dev copy).
+            #[cfg(windows)]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                if let Err(e) = app.deep_link().register_all() {
+                    eprintln!("Boredroom: boredroom:// could not be registered ({e})");
+                }
+                EARLY_LINKS.lock().unwrap().extend(links_in(&std::env::args().collect::<Vec<_>>()));
             }
             for u in std::mem::take(&mut *EARLY_LINKS.lock().unwrap()) {
                 webauth::scheme_action(&handle, &u);
@@ -1349,6 +1398,16 @@ const COMMANDS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows hands a `boredroom://` link to the app as an argument (windows-stage1-plan.md): only those are links,
+    /// never the program's own path, a file or another scheme.
+    #[test]
+    fn launch_links() {
+        let a = |v: &[&str]| links_in(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>()).iter().map(|u| u.to_string()).collect::<Vec<_>>();
+        assert_eq!(a(&["C:\\Boredroom.exe", "boredroom://auth?code=c&state=s"]), ["boredroom://auth?code=c&state=s"]);
+        assert!(a(&["boredroom://auth?code=c&state=s"]).is_empty(), "the first argument is the program");
+        assert!(a(&["Boredroom.exe", "https://www.boredroom.cc/", "C:\\file.txt", "--flag", "chrome-extension://x/"]).is_empty());
+    }
 
     fn status(on: bool, available: bool) -> look::LookStatus {
         look::LookStatus {

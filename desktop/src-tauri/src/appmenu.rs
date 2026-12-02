@@ -230,6 +230,15 @@ pub fn quit_ask(on_call: bool, task: bool, window_open: bool, asked_before: bool
     }
 }
 
+/// What quitting also stops, in the words of the computer it is on (a Mac has a notch and ⌘W; a PC has neither).
+pub fn quit_explanation(name: &str, mac: bool) -> String {
+    if mac {
+        format!("{name} in your notch stops too, so calls and reminders won't show until you open Boredroom again. To close just this window, press ⌘W.")
+    } else {
+        format!("{name} at the top of your screen stops too, so calls and reminders won't show until you open Boredroom again. To keep them, close just this window.")
+    }
+}
+
 /// Quit Boredroom (⌘Q, the menu and the tray): the notch quits too, so it asks first when that matters.
 pub fn quit(app: &AppHandle) {
     let name = crate::companion::name(app);
@@ -246,7 +255,7 @@ pub fn quit(app: &AppHandle) {
             app,
             Alert {
                 title: "Quit Boredroom?".into(),
-                message: format!("{name} in your notch stops too, so calls and reminders won't show until you open Boredroom again. To close just this window, press ⌘W."),
+                message: quit_explanation(&name, cfg!(target_os = "macos")),
                 buttons: vec!["Quit".into(), "Close Window".into(), "Cancel".into()],
                 destructive: None,
                 suppress: true,
@@ -361,7 +370,45 @@ fn show(app: &AppHandle, a: Alert, done: Done) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Windows (windows-stage1-plan.md): a task dialog, over the Boredroom window when it is showing. Each button carries
+/// its own words, "Don't ask again" is its check box, and Esc or the × is no button at all (`buttons.len()`), which
+/// every caller reads as Cancel.
+#[cfg(windows)]
+fn show(app: &AppHandle, a: Alert, done: Done) {
+    use windows_sys::Win32::UI::Controls::{TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_POSITION_RELATIVE_TO_WINDOW};
+    const FIRST_ID: i32 = 100; // above IDOK…IDCLOSE, so a closed dialog (IDCANCEL) is never one of ours
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().filter(|c| *c != 0).chain(std::iter::once(0)).collect() };
+    let (title, main, body, verify) = (wide("Boredroom"), wide(&a.title), wide(&a.message), wide("Don't ask again"));
+    let labels: Vec<Vec<u16>> = a.buttons.iter().map(|b| wide(b)).collect();
+    let buttons: Vec<TASKDIALOG_BUTTON> = labels.iter().enumerate().map(|(i, l)| TASKDIALOG_BUTTON { nButtonID: FIRST_ID + i as i32, pszButtonText: l.as_ptr() }).collect();
+    let parent = crate::dashboard::window(app).filter(|w| w.is_visible().unwrap_or(false)).and_then(|w| w.hwnd().ok());
+    let mut c: TASKDIALOGCONFIG = unsafe { std::mem::zeroed() };
+    c.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as u32;
+    c.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+    if let Some(h) = parent {
+        c.hwndParent = h.0 as _;
+        c.dwFlags |= TDF_POSITION_RELATIVE_TO_WINDOW;
+    }
+    c.pszWindowTitle = title.as_ptr();
+    c.pszMainInstruction = main.as_ptr();
+    c.pszContent = body.as_ptr();
+    c.cButtons = buttons.len() as u32;
+    c.pButtons = buttons.as_ptr();
+    c.nDefaultButton = FIRST_ID;
+    if a.suppress {
+        c.pszVerificationText = verify.as_ptr();
+    }
+    let (mut pressed, mut checked) = (0i32, 0i32);
+    let hr = unsafe { TaskDialogIndirect(&c, &mut pressed, std::ptr::null_mut(), &mut checked) };
+    let n = a.buttons.len();
+    let i = if hr >= 0 { usize::try_from(pressed - FIRST_ID).ok().filter(|i| *i < n).unwrap_or(n) } else { n };
+    if hr < 0 {
+        eprintln!("Boredroom: the alert could not be shown ({hr:#x})");
+    }
+    done(i, i < n && checked != 0)
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn show(_app: &AppHandle, a: Alert, done: Done) {
     done(a.buttons.len(), false)
 }
@@ -369,6 +416,14 @@ fn show(_app: &AppHandle, a: Alert, done: Done) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The quit explanation names the notch and ⌘W only on a Mac (windows-stage1-plan.md).
+    #[test]
+    fn quit_words_fit_the_computer() {
+        assert!(quit_explanation("Brenda", true).contains("notch") && quit_explanation("Brenda", true).contains("⌘W"));
+        let pc = quit_explanation("Brenda", false);
+        assert!(pc.starts_with("Brenda at the top of your screen") && !pc.contains("notch") && !pc.contains('⌘'));
+    }
 
     #[test]
     fn ids_are_unique_and_prefixed() {

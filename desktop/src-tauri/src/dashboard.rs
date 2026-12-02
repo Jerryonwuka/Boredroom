@@ -222,6 +222,33 @@ pub fn dashboard_user_agent(macos_major: u32) -> String {
     )
 }
 
+/// Boredroom for Windows' window (windows-stage1-plan.md): Edge's user agent, which is what its web view is, with the
+/// same `BoredroomDesktop/` token. The website gives the Mac's look only to a Mac (lib/desktop-app.ts), so here the
+/// token means the app's sign-in and nothing about the look. The Chrome version is a recent one, for LiveKit and other
+/// user-agent parsers; raise it now and then.
+pub fn windows_user_agent() -> String {
+    format!(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{v}.0.0.0 Safari/537.36 Edg/{v}.0.0.0 BoredroomDesktop/{}",
+        env!("CARGO_PKG_VERSION"),
+        v = WINDOWS_CHROME_MAJOR
+    )
+}
+pub const WINDOWS_CHROME_MAJOR: u32 = 142;
+
+fn window_user_agent() -> String {
+    if cfg!(target_os = "macos") {
+        dashboard_user_agent(macos_major())
+    } else {
+        windows_user_agent()
+    }
+}
+
+/// Where the window keeps its website data on Windows: a folder of its own beside the app's local data.
+#[cfg(not(target_os = "macos"))]
+fn data_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
+    app.path().app_local_data_dir().ok().map(|d| d.join("window"))
+}
+
 fn macos_major() -> u32 {
     #[cfg(target_os = "macos")]
     {
@@ -322,7 +349,7 @@ fn open_now(app: &AppHandle, path: Option<String>) {
         let b = base(app);
         let origin = Url::parse(&b).ok().and_then(|u| Origin::of(&u)).map(|o| o.as_url()).unwrap_or(b);
         let name = crate::companion::name(app);
-        crate::appmenu::alert(app, crate::appmenu::Alert::info("The Boredroom window only opens boredroom.cc", &format!("This Mac is set to use {origin}. {name} in your notch still uses it; the window doesn't.")), |_, _| {});
+        crate::appmenu::alert(app, crate::appmenu::Alert::info("The Boredroom window only opens boredroom.cc", &format!("This {} is set to use {origin}. {name} still uses it; the window doesn't.", if cfg!(target_os = "macos") { "Mac" } else { "PC" })), |_, _| {});
         return;
     }
     let dash = app.state::<Dash>();
@@ -342,14 +369,16 @@ fn open_now(app: &AppHandle, path: Option<String>) {
     // Window menu and Mission Control, hidden), the traffic lights in the page's floating sidebar, the sidebar
     // vibrancy behind a transparent page, in the theme the page last showed (else the system's).
     let theme = crate::chrome::remembered(app).map(|t| t.tauri()).unwrap_or(if dark_appearance() { tauri::Theme::Dark } else { tauri::Theme::Light });
-    let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
+    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
         .title("Boredroom")
         .inner_size(frame.width, frame.height)
         .min_inner_size(MIN_W, MIN_H)
         .position(frame.x, frame.y)
         .resizable(true)
         .decorations(true)
-        .visible(false)
+        .visible(false);
+    #[cfg(target_os = "macos")]
+    let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
         .traffic_light_position(tauri::LogicalPosition::new(crate::chrome::TRAFFIC_LIGHTS.0, crate::chrome::TRAFFIC_LIGHTS.1))
@@ -359,11 +388,19 @@ fn open_now(app: &AppHandle, path: Option<String>) {
             state: Some(tauri::window::EffectState::FollowsWindowActiveState),
             ..Default::default()
         })
-        .theme(Some(theme))
         .data_store_identifier(STORE_ID)
-        .user_agent(&dashboard_user_agent(macos_major()))
+        .allow_link_preview(false);
+    // Boredroom for Windows (windows-stage1-plan.md): an ordinary Windows window with its own title bar, and its
+    // website data in a folder of its own, never the notch's (the Mac's data store, by another means).
+    #[cfg(not(target_os = "macos"))]
+    let builder = match data_dir(app) {
+        Some(d) => builder.data_directory(d),
+        None => builder,
+    };
+    let built = builder
+        .theme(Some(theme))
+        .user_agent(&window_user_agent())
         .devtools(cfg!(debug_assertions))
-        .allow_link_preview(false)
         .disable_drag_drop_handler()
         .zoom_hotkeys_enabled(false)
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Throttle)
@@ -837,12 +874,23 @@ pub fn forget_data(app: &AppHandle) {
         }
         None => {
             let app = app.clone();
+            #[cfg(target_os = "macos")]
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = app.remove_data_store(STORE_ID).await {
                     // Nothing to remove when the window has never been opened.
                     eprintln!("Boredroom: the window's data store: {e}");
                 }
             });
+            // Windows: the folder goes. Best effort (the web view's helper may hold it for a moment after the window
+            // closed); the server has ended the window's session with the desktop's either way (webauth.rs).
+            #[cfg(not(target_os = "macos"))]
+            if let Some(d) = data_dir(&app) {
+                if d.exists() {
+                    if let Err(e) = std::fs::remove_dir_all(&d) {
+                        eprintln!("Boredroom: the window's data folder: {e}");
+                    }
+                }
+            }
         }
     }
 }
@@ -881,6 +929,15 @@ pub fn no_tabbing() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Boredroom for Windows' window (windows-stage1-plan.md): the desktop token, and never the Mac's word, which is
+    /// what the website gives the Mac app shell to (lib/desktop-app.ts).
+    #[test]
+    fn windows_window_is_not_a_mac() {
+        let ua = windows_user_agent();
+        assert!(ua.contains("BoredroomDesktop/") && ua.contains("Windows NT") && ua.contains(&format!("Chrome/{WINDOWS_CHROME_MAJOR}.")));
+        assert!(!ua.contains("Macintosh") && dashboard_user_agent(15).contains("Macintosh"));
+    }
 
     #[test]
     fn the_store_id_never_changes() {

@@ -51,6 +51,16 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEventSource", "CGEventTypes", "CGWindow", "CGSession", "CGImage", "CGContext", "CGBitmapContext", "CGColorSpace", "CGDirectDisplay", "CGGeometry", "CGColor", "CGError", "CGEvent", "CGRemoteOperation", "CGDisplayConfiguration", "libc"] }
 objc2-screen-capture-kit = { version = "=0.3.2", default-features = false, features = ["std", "SCShareableContent", "SCScreenshotManager", "SCStream", "block2", "objc2-core-graphics", "objc2-core-foundation", "libc"] }
 
+# Boredroom for Windows, Stage 1 (owner decision, 2 December 2026; windows-stage1-plan.md). The browser hands the sign-in
+# back through a `boredroom://` link: the installer registers the link (tauri.windows.conf.json), Windows starts a second
+# Boredroom with it, and single-instance passes it to the one already running and ends the second. On a Mac the system
+# delivers the link itself (RunEvent::Opened), so neither plugin is built there.
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+tauri-plugin-deep-link = "2"
+# Boredroom's alerts as Windows task dialogs (appmenu.rs): the buttons carry their own words and "Don't ask again".
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging"] }
+
 # whisper.cpp is far too slow unoptimised; keep it fast in development builds too.
 [profile.dev.package.whisper-rs-sys]
 opt-level = 3
