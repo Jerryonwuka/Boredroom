@@ -40,10 +40,20 @@ fn b64(bytes: &[u8]) -> String {
 }
 
 /// `n` bytes from the system's random source; None if it can't be read (then nothing is started).
+#[cfg(unix)]
 fn random_bytes(n: usize) -> Option<Vec<u8>> {
     use std::io::Read;
     let mut b = vec![0u8; n];
     std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).ok()?;
+    Some(b)
+}
+
+/// Windows has no `/dev/urandom` (first Windows test, 3 December 2026: with it, no sign-in ever started, so the window
+/// fell back to its own sign-in and Brenda stayed signed out). The system's own generator, through `getrandom`.
+#[cfg(not(unix))]
+fn random_bytes(n: usize) -> Option<Vec<u8>> {
+    let mut b = vec![0u8; n];
+    getrandom::fill(&mut b).ok()?;
     Some(b)
 }
 
