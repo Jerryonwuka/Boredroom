@@ -200,7 +200,26 @@ pub fn look_again(app: &AppHandle) {
 }
 
 /// Puts the window in step with the state: shown with the timer, or hidden.
+///
+/// On Windows a window can't be made from inside a command or a menu press: the call waits on the very thread it is
+/// holding, and the card never appears (first Windows test, 3 December 2026; Tauri's own note on
+/// `WebviewWindowBuilder`). So there the work is handed to a thread of its own, one at a time.
+#[cfg(windows)]
 fn sync(app: &AppHandle) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        sync_now(&app);
+    });
+}
+
+#[cfg(not(windows))]
+fn sync(app: &AppHandle) {
+    sync_now(app);
+}
+
+fn sync_now(app: &AppHandle) {
     let state = app.state::<TimerCard>();
     let view = state.view.lock().unwrap().clone();
     let hidden = state.hidden_for.lock().unwrap().clone();
