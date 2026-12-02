@@ -38,14 +38,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
+      # desktop/ has its own lockfile and is not part of the website's pnpm workspace, so the workspace is ignored here
+      # (without that, pnpm installs the website's packages instead and finds no `tauri`).
       - name: Install the Tauri CLI
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --ignore-workspace --frozen-lockfile
       # whisper.cpp's bindings are generated with libclang, which the Windows image ships with LLVM.
       - name: Point bindgen at LLVM
         shell: pwsh
         run: echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
       - name: Build the installer
-        run: pnpm tauri build --bundles nsis --config src-tauri/tauri.testbuild.conf.json
+        run: pnpm --ignore-workspace exec tauri build --bundles nsis --config src-tauri/tauri.testbuild.conf.json
       - uses: actions/upload-artifact@v4
         with:
           name: Boredroom-Windows-test-build
