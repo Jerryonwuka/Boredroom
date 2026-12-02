@@ -373,7 +373,8 @@ export async function tasksView(ctx: OrgContext, filter: TaskListFilter = {}) {
       `SELECT count(*) FILTER (WHERE t.status IN ('todo','in_progress','blocked'))::int AS open, count(*) FILTER (WHERE t.status = 'in_review')::int AS check, count(*) FILTER (WHERE t.status = 'completed')::int AS done,
               count(*) FILTER (WHERE ${assignedSql})::int AS assigned
        FROM tasks t WHERE t.organisation_id = $1 AND ${scopeSql} AND t.archived_at IS NULL`, params);
-    const running = scope === "mine" ? await db.maybeOne<{ task_id: string }>(`SELECT task_id FROM work_sessions WHERE membership_id = $1 AND state IN ('running','paused','interrupted')`, [ctx.membership.id]) : null;
+    // A team lead on the team list starts their own tasks there too (3 December 2026), so their running timer is read as well.
+    const running = scope === "mine" || ctx.membership.role === "manager" ? await db.maybeOne<{ task_id: string }>(`SELECT task_id FROM work_sessions WHERE membership_id = $1 AND state IN ('running','paused','interrupted')`, [ctx.membership.id]) : null;
     return { scope, status, who, people, tasks, counts: c, runningTaskId: running?.task_id ?? null };
   });
 }

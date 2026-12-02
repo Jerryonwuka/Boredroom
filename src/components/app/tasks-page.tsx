@@ -117,6 +117,10 @@ function NewTaskSheet({ orgSlug, people, self, selfName, canKeep, projects, onCl
 
 export type TaskViewer = { membershipId: string; displayName: string; role: string; timezone: string };
 
+/** On a team's list, a task the viewer holds gets Start when they run timers (team leads and staff do; the owner and HR
+ *  supervise and get Mark done). Before 3 December 2026 a team lead saw only Mark done there and had to go to To-dos. */
+export const runsOwn = (viewer: TaskViewer, isMe: boolean) => isMe && (viewer.role === "manager" || viewer.role === "employee");
+
 /** The bar that appears while rows are ticked: how many, what can be done with them, and Clear. */
 function SelectionBar({ count, children }: { count: number; children: React.ReactNode }) {
   return (
@@ -223,8 +227,8 @@ export function TaskTable({ orgSlug, rows, viewer, mine, runningTaskId, people, 
                 <td className="hidden xl:table-cell">{t.due_at ? <DueDate iso={t.due_at} timeZone={viewer.timezone} overdue={t.overdue} className="text-secondary" /> : <span className="text-subtle">No date</span>}</td>
                 <td className="hidden lg:table-cell"><span className="flex items-center gap-2.5">{badge}{t.progress_percent > 0 || t.status === "in_progress" ? <ProgressArc percent={t.progress_percent} size={32} tone={running ? "accent" : "neutral"} /> : null}</span></td>
                 <td className="text-right">
-                  {mine && t.status !== "completed" && t.status !== "in_review" ? <PickUpTask orgSlug={orgSlug} taskId={t.id} running={running} anyRunning={!!runningTaskId} standout={t.id === nextId} /> : null}
-                  {!mine && isMe && OPEN.includes(t.status) ? <MarkDone orgSlug={orgSlug} taskId={t.id} /> : null}
+                  {(mine || runsOwn(viewer, isMe)) && t.status !== "completed" && t.status !== "in_review" ? <PickUpTask orgSlug={orgSlug} taskId={t.id} running={running} anyRunning={!!runningTaskId} standout={t.id === nextId} /> : null}
+                  {!mine && isMe && !runsOwn(viewer, isMe) && OPEN.includes(t.status) ? <MarkDone orgSlug={orgSlug} taskId={t.id} /> : null}
                   {!mine && !isMe && t.status !== "completed" ? <Link href={`/app/${orgSlug}/messages?to=${t.assignee_membership_id}&task=${t.id}`} aria-label="Ask for an update" className={ICON_BUTTON}><MessageSquareText aria-hidden /></Link> : null}
                 </td>
               </tr>
@@ -312,8 +316,8 @@ export function TaskSheet({ orgSlug, row, viewer, mine = false, running = false,
       </Link>
       {detail?.canManage && status !== "in_progress" ? <IconButton aria-label="Delete task" className="hover:text-danger" onClick={() => setConfirm("delete")}><Trash2 aria-hidden /></IconButton> : null}
       {!mine && !isMe && t.assignee_membership_id && status !== "completed" ? <Link href={`/app/${orgSlug}/messages?to=${t.assignee_membership_id}&task=${t.id}`} className={buttonVariants({ variant: "secondary", size: "sm" })}><MessageSquareText aria-hidden />Ask for an update</Link> : null}
-      {mine && status !== "completed" && status !== "in_review" ? <PickUpTask orgSlug={orgSlug} taskId={t.id} running={running} anyRunning={anyRunning} standout /> : null}
-      {!mine && isMe && OPEN.includes(status) ? <MarkDone orgSlug={orgSlug} taskId={t.id} /> : null}
+      {(mine || runsOwn(viewer, isMe)) && status !== "completed" && status !== "in_review" ? <PickUpTask orgSlug={orgSlug} taskId={t.id} running={running} anyRunning={anyRunning} standout /> : null}
+      {!mine && isMe && !runsOwn(viewer, isMe) && OPEN.includes(status) ? <MarkDone orgSlug={orgSlug} taskId={t.id} /> : null}
     </>
   );
   // The confirm sits beside the sheet, not inside it: React passes a dialog's close and cancel events up its tree, so a
